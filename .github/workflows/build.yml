@@ -1,0 +1,72 @@
+name: Rockbox Build
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Mock sysctl hw.ncpu
+        run: |
+          sudo tee /usr/local/bin/sysctl <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "-n" ] && [ "$2" = "hw.ncpu" ]; then
+              nproc
+          else
+              /usr/sbin/sysctl "$@"
+          fi
+          EOF
+          sudo chmod +x /usr/local/bin/sysctl
+
+      - name: Cache Compiler Toolchain
+        id: cache-compiler
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/rockbox-gcc
+          key: ${{ runner.os }}-rockbox-toolchain-${{ hashFiles('tools/rockboxdev.sh') }}
+
+      - name: Install System Dependencies
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential texinfo bison flex libgmp-dev libmpfr-dev libmpc-dev libtool libtool-bin automake autoconf gawk zip unzip
+
+      - name: Build Compiler Toolchain
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /home/runner/rockbox-gcc
+          export RBDEV_PREFIX=/home/runner/rockbox-gcc
+          ./tools/rockboxdev.sh --target=a
+
+      - name: Configure Toolchain Path
+        run: |
+          echo "/home/runner/rockbox-gcc/bin" >> $GITHUB_PATH
+
+      - name: Build iPod Classic 6G/7G
+        run: |
+          ./build-hw.sh ipod6g
+
+      - name: Build iPod Video 5G/5.5G
+        run: |
+          ./build-hw.sh ipodvideo
+
+      - name: Upload iPod Classic 6G Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: rockbox-ipod6g
+          path: build-hw-ipod6g/rockbox.zip
+
+      - name: Upload iPod Video 5G Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: rockbox-ipodvideo
+          path: build-hw-ipodvideo/rockbox.zip
